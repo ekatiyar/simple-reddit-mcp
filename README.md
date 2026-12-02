@@ -82,9 +82,11 @@ Not currently implemented:
 ## Caveats
 
 - **Read-only.** Voting, commenting and posting require Reddit auth
-- **`score` and `num_comments` are placeholders for ~36h.** Arctic Shift archives
-  a post the moment it appears and backfills vote data later, so fresh posts
-  report `1` and `0`. Rendered output flags anything under 36h old.
+- **`score` and `num_comments` are snapshots.** Arctic Shift saves a post within
+  seconds of posting, when it still reports `1` and `0`, and refreshes the votes
+  hours to days later (`_meta.retrieved_2nd_on`). Rendered output marks counts
+  that haven't been refreshed yet, and says how long after posting a post's
+  counts were taken when that was under 36h.
 - **Free service = no uptime SLA.**
 
 ## Development

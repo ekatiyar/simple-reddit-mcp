@@ -15,17 +15,25 @@ DEFAULT_MAX_CHARS = 40000
 BODY_MAX_CHARS = 1500
 INDENT = "  "
 
-# Posts younger than this have placeholder score/num_comments (not yet backfilled).
-BACKFILL_SECONDS = 36 * 3600
-
-FRESHNESS_NOTE = (
-    "_Posted under 36h ago: Arctic Shift has not backfilled `score` / "
-    "`num_comments` yet, so those numbers are placeholders, not real vote counts._"
-)
+# Arctic Shift saves a post within seconds of it appearing and a comment within
+# minutes or hours, then saves each again later (`_meta.retrieved_2nd_on`) to
+# update its votes. `score` and `num_comments` are only as current as that copy.
+# Copied this soon after posting, they are still the defaults (1 and 0).
+PLACEHOLDER_SECONDS = 10 * 60
+# Copied this long after posting, they are close to final.
+SETTLED_SECONDS = 36 * 3600
 
 
 def now() -> float:
     return time.time()
+
+
+def _span(seconds: float) -> str:
+    for size, unit in ((31557600, "y"), (2629800, "mo"), (604800, "w"),
+                       (86400, "d"), (3600, "h"), (60, "m")):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit}"
+    return f"{int(seconds)}s"
 
 
 def _age(created_utc: Any) -> str:
@@ -35,11 +43,33 @@ def _age(created_utc: Any) -> str:
         return "unknown age"
     if seconds < 0:
         return "just now"
-    for size, unit in ((31557600, "y"), (2629800, "mo"), (604800, "w"),
-                       (86400, "d"), (3600, "h"), (60, "m")):
-        if seconds >= size:
-            return f"{int(seconds // size)}{unit} ago"
-    return f"{int(seconds)}s ago"
+    return f"{_span(seconds)} ago"
+
+
+def _snapshot_lag(thing: dict) -> float | None:
+    """Seconds from posting to the archive's latest copy of `thing`, or None if unknown."""
+    copied = (thing.get("_meta") or {}).get("retrieved_2nd_on") or thing.get("retrieved_on")
+    try:
+        return float(copied) - float(thing["created_utc"]) if copied else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _post_counts(post: dict) -> str:
+    counts = f"{post.get('score', 0)} points | {post.get('num_comments', 0)} comments"
+    lag = _snapshot_lag(post)
+    if lag is None or lag >= SETTLED_SECONDS:
+        return counts
+    if lag < PLACEHOLDER_SECONDS:
+        return f"{counts} (placeholders: not refreshed since posting)"
+    return f"{counts} (as of {_span(lag)} after posting)"
+
+
+def _comment_score(comment: dict) -> str:
+    lag = _snapshot_lag(comment)
+    if lag is not None and lag < PLACEHOLDER_SECONDS:
+        return "score not refreshed yet"
+    return f"{comment.get('score', 0)} pts"
 
 
 def _author(thing: dict) -> str:
@@ -61,21 +91,13 @@ def _permalink(thing: dict) -> str:
     return f"https://www.reddit.com{permalink}" if permalink else ""
 
 
-def _is_fresh(thing: dict) -> bool:
-    try:
-        return now() - float(thing.get("created_utc")) < BACKFILL_SECONDS
-    except (TypeError, ValueError):
-        return False
-
-
 def _post_header(post: dict) -> list[str]:
     subreddit = post.get("subreddit") or "?"
     lines = [f"# {post.get('title') or '(no title)'}", ""]
     meta = [
         f"r/{subreddit}",
         _author(post),
-        f"{post.get('score', 0)} points",
-        f"{post.get('num_comments', 0)} comments",
+        _post_counts(post),
         _age(post.get("created_utc")),
     ]
     lines.append(" | ".join(meta))
@@ -85,8 +107,6 @@ def _post_header(post: dict) -> list[str]:
     link = post.get("url") or ""
     if link and not link.startswith("https://www.reddit.com"):
         lines.append(f"Link: {link}")
-    if _is_fresh(post):
-        lines += ["", FRESHNESS_NOTE]
     selftext = _clip(post.get("selftext") or "")
     if selftext:
         lines += ["", selftext]
@@ -107,7 +127,7 @@ def _comment_lines(node: dict, depth: int, out: list[str]) -> None:
 
     data = node.get("data") or {}
     body = _clip(data.get("body") or "").replace("\n", f"\n{pad}{INDENT}")
-    header = f"{_author(data)} ({data.get('score', 0)} pts, {_age(data.get('created_utc'))})"
+    header = f"{_author(data)} ({_comment_score(data)}, {_age(data.get('created_utc'))})"
     out.append(f"{pad}- **{header}**: {body}")
 
     replies = data.get("replies")
@@ -160,14 +180,11 @@ def render_posts(posts: list, *, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     if not posts:
         return "No posts matched."
     lines = [f"{len(posts)} post(s):", ""]
-    fresh = False
     for post in posts:
-        fresh = fresh or _is_fresh(post)
         lines.append(
             f"- **{post.get('title') or '(no title)'}** "
             f"(`{post.get('id', '?')}`) - r/{post.get('subreddit', '?')} | "
-            f"{_author(post)} | {post.get('score', 0)} points | "
-            f"{post.get('num_comments', 0)} comments | {_age(post.get('created_utc'))}"
+            f"{_author(post)} | {_post_counts(post)} | {_age(post.get('created_utc'))}"
         )
         permalink = _permalink(post)
         if permalink:
@@ -175,8 +192,6 @@ def render_posts(posts: list, *, max_chars: int = DEFAULT_MAX_CHARS) -> str:
         selftext = _clip(post.get("selftext") or "", 300)
         if selftext:
             lines.append(f"{INDENT}{selftext.splitlines()[0]}")
-    if fresh:
-        lines += ["", FRESHNESS_NOTE]
     return _budget(lines, max_chars, "limit")
 
 
@@ -187,7 +202,7 @@ def render_comments(comments: list, *, max_chars: int = DEFAULT_MAX_CHARS) -> st
     for comment in comments:
         lines.append(
             f"- **{_author(comment)}** in r/{comment.get('subreddit', '?')} "
-            f"({comment.get('score', 0)} pts, {_age(comment.get('created_utc'))}, "
+            f"({_comment_score(comment)}, {_age(comment.get('created_utc'))}, "
             f"`{comment.get('id', '?')}` under `{comment.get('link_id', '?')}`)"
         )
         body = _clip(comment.get("body") or "")
