@@ -1,5 +1,4 @@
 import json
-import re
 
 from simple_reddit_mcp import render
 
@@ -133,7 +132,43 @@ def test_empty_results_are_explicit():
     assert "No " in render.render_subreddits([])
 
 
-def test_scores_under_36h_carry_a_freshness_note(post):
-    fresh = dict(post, score=1, num_comments=0, created_utc=int(render.now()) - 3600)
-    out = render.render_thread(fresh, [])
-    assert re.search(r"not.*(backfill|final|reliable)", out, re.I)
+def saved(thing: dict, first: float, second: float | None = None) -> dict:
+    """`thing` as archived `first` (and refreshed `second`) seconds after posting."""
+    created = thing["created_utc"]
+    meta = {"retrieved_2nd_on": created + second} if second is not None else {}
+    return dict(thing, retrieved_on=created + first, _meta=meta)
+
+
+def test_counts_saved_at_posting_are_marked_as_placeholders(post):
+    unrefreshed = saved(dict(post, score=1, num_comments=0), first=20)
+    for out in (render.render_thread(unrefreshed, []), render.render_posts([unrefreshed])):
+        assert "1 points | 0 comments (placeholders: not refreshed since posting)" in out
+
+
+def test_refreshed_counts_are_not_called_placeholders_however_new_the_post(post):
+    # A post a few hours old whose votes Arctic Shift has already refreshed.
+    recent = saved(dict(post, created_utc=int(render.now()) - 4 * 3600), first=20, second=9000)
+    for out in (render.render_thread(recent, []), render.render_posts([recent])):
+        assert "512 points | 7 comments (as of 2h after posting)" in out
+        assert "placeholder" not in out
+
+
+def test_counts_saved_36h_or_more_after_posting_carry_no_note(post):
+    for late in (saved(post, first=20, second=36 * 3600), saved(post, first=900 * 3600)):
+        out = render.render_thread(late, [])
+        assert "512 points | 7 comments |" in out
+
+
+def test_counts_without_archive_timestamps_carry_no_note(post):
+    bare = {key: value for key, value in post.items() if key not in ("retrieved_on", "_meta")}
+    assert "512 points | 7 comments |" in render.render_thread(bare, [])
+
+
+def test_comment_scores_saved_at_posting_are_marked(comment_tree):
+    comment = comment_tree[0]["data"]
+    unrefreshed = saved(dict(comment, replies=""), first=120)
+    early = saved(dict(comment, replies="", score=9), first=3600)
+    tree = [{"kind": "t1", "data": unrefreshed}, {"kind": "t1", "data": early}]
+    for out in (render.render_thread(None, tree), render.render_comments([unrefreshed, early])):
+        assert "score not refreshed yet" in out
+        assert "9 pts" in out

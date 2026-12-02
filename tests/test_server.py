@@ -100,7 +100,7 @@ def test_get_thread_requires_url_or_id(session):
 def test_tool_descriptions_carry_the_freshness_caveat(session):
     tools = responses_by_id(session)[2]["result"]["tools"]
     for tool in tools:
-        assert "36" in tool["description"], tool["name"]
+        assert "retrieved_2nd_on" in tool["description"], tool["name"]
 
 
 def test_unknown_method_is_32601(session):

@@ -12,9 +12,11 @@ from . import __version__
 mcp = McpServer("reddit", __version__)
 
 FRESHNESS = (
-    "Caveat: Arctic Shift archives posts the moment they appear and backfills "
-    "vote data after ~36h, so `score` and `num_comments` on anything newer than "
-    "that are placeholders (usually 1 and 0) - never report them as real counts."
+    "Caveat: `score` and `num_comments` are snapshots from when Arctic Shift last "
+    "saved the item (seconds after posting, refreshed hours to days later). Rendered "
+    "output labels placeholder counts and recent snapshots; in raw JSON compare "
+    "`_meta.retrieved_2nd_on` or `retrieved_on` with `created_utc`. Never report "
+    "placeholders or snapshots as live counts."
 )
 
 NARROWING_HINT = (
@@ -220,7 +222,7 @@ def search_subreddits(
     """Find subreddits by name, prefix, subscriber count or age.
 
     Subreddit records are refreshed infrequently, so subscriber counts lag
-    reality by more than the ~36h that applies to posts and comments.
+    reality by more than post and comment votes do.
     """
     data = api.get("/api/subreddits/search", {
         "subreddit": subreddit, "subreddit_prefix": subreddit_prefix,
